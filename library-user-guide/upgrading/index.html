@@ -480,6 +480,77 @@ SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one
 <p><strong>Note:</strong> DataFusion <code class="docutils literal notranslate"><span class="pre">57.0.0</span></code> has not been released yet. The information provided
 in this section pertains to features and changes that have already been merged
 to the main branch and are awaiting release in this version.</p>
+<section id="stateful-function-serialization-moved-to-decoder-registries">
+<h3>Stateful function serialization moved to decoder registries<a class="headerlink" href="#stateful-function-serialization-moved-to-decoder-registries" title="Link to this heading">#</a></h3>
+<p>A scalar, aggregate, window, or higher-order function with per-instance state
+can serialize itself and no longer needs a <code class="docutils literal notranslate"><span class="pre">PhysicalExtensionCodec</span></code>
+(<a class="reference external" href="https://github.com/apache/datafusion/pull/28009">#28009</a>). Existing codecs keep working. We recommend these changes:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>If your code</p></th>
+<th class="head"><p>Change it to</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Serializes a stateful function in <code class="docutils literal notranslate"><span class="pre">PhysicalExtensionCodec::try_encode_udf</span></code></p></td>
+<td><p>Implement <code class="docutils literal notranslate"><span class="pre">try_encode_state</span></code> on the function and <a class="reference external" href="https://docs.rs/datafusion-execution/latest/datafusion_execution/proto/trait.ScalarUdfFromProto.html"><code class="docutils literal notranslate"><span class="pre">ScalarUdfFromProto</span></code></a>, then register it with <code class="docutils literal notranslate"><span class="pre">config.update_extension(MyUdf::register_proto)?</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>Calls <code class="docutils literal notranslate"><span class="pre">ExecutionPlanEncodeCtx::encode_udaf</span></code> or <code class="docutils literal notranslate"><span class="pre">encode_udwf</span></code> (deprecated)</p></td>
+<td><p>Call <code class="docutils literal notranslate"><span class="pre">encode_udaf_definition</span></code> or <code class="docutils literal notranslate"><span class="pre">encode_udwf_definition</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>Calls <code class="docutils literal notranslate"><span class="pre">ExecutionPlanEncodeCtx::encode_udf</span></code> (deprecated)</p></td>
+<td><p>Call <code class="docutils literal notranslate"><span class="pre">encode_expr</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>Builds <code class="docutils literal notranslate"><span class="pre">PhysicalScalarUdfNode</span></code> or <code class="docutils literal notranslate"><span class="pre">PhysicalHigherOrderUdfNode</span></code> with <code class="docutils literal notranslate"><span class="pre">name:</span> <span class="pre">...</span></code></p></td>
+<td><p>Set <code class="docutils literal notranslate"><span class="pre">function:</span> <span class="pre">Some(Function::Name(...))</span></code>. The <code class="docutils literal notranslate"><span class="pre">name</span></code> field moved into a <code class="docutils literal notranslate"><span class="pre">oneof</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The first row applies in the same way to <code class="docutils literal notranslate"><span class="pre">try_encode_udaf</span></code>, <code class="docutils literal notranslate"><span class="pre">try_encode_udwf</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">try_encode_higher_order_function</span></code>, with the matching <code class="docutils literal notranslate"><span class="pre">*UdfFromProto</span></code>
+trait.</p>
+</section>
+<section id="outputrequirementexec-stays-in-the-plan-until-the-physical-planner-s-final-check">
+<span id="outputrequirementexec-stays-in-the-plan-until-the-physical-planners-final-check"></span><h3><code class="docutils literal notranslate"><span class="pre">OutputRequirementExec</span></code> stays in the plan until the physical planner’s final check<a class="headerlink" href="#outputrequirementexec-stays-in-the-plan-until-the-physical-planner-s-final-check" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">PhysicalOptimizer::new()</span></code> no longer includes
+<code class="docutils literal notranslate"><span class="pre">OutputRequirements::new_remove_mode()</span></code>, so that the physical planner can check
+the query’s <code class="docutils literal notranslate"><span class="pre">ORDER</span> <span class="pre">BY</span></code> after every rule (<a class="reference external" href="https://github.com/apache/datafusion/issues/26481">#26481</a>). If you add physical
+optimizer rules or run the rules yourself:</p>
+<ul>
+<li><p>A rule that matches on the root node must look through
+<code class="docutils literal notranslate"><span class="pre">OutputRequirementExec</span></code>:</p>
+<div class="highlight-rust notranslate"><div class="highlight"><pre><span></span><span class="kd">let</span><span class="w"> </span><span class="n">root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">match</span><span class="w"> </span><span class="n">plan</span><span class="p">.</span><span class="n">downcast_ref</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OutputRequirementExec</span><span class="o">&gt;</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nb">Some</span><span class="p">(</span><span class="n">marker</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">marker</span><span class="p">.</span><span class="n">input</span><span class="p">(),</span>
+<span class="w">    </span><span class="nb">None</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">plan</span><span class="p">,</span>
+<span class="p">};</span>
+</pre></div>
+</div>
+</li>
+<li><p>A rule that breaks the query’s <code class="docutils literal notranslate"><span class="pre">ORDER</span> <span class="pre">BY</span></code> now fails planning. If it adds a
+node above the sort, that node must report the order it keeps in its plan
+properties.</p></li>
+<li><p>Do not position rules relative to the removal rule, which is gone from the
+list.</p></li>
+<li><p>If you run the rules without the physical planner, run
+<code class="docutils literal notranslate"><span class="pre">OutputRequirements::new_remove_mode()</span></code> and then <code class="docutils literal notranslate"><span class="pre">ProjectionPushdown</span></code> after
+them to get the plan the planner produces. The removal is required before
+serializing the plan with <code class="docutils literal notranslate"><span class="pre">datafusion-proto</span></code>.</p></li>
+</ul>
+</section>
+<section id="removed-coalescebatchesexec-and-the-coalesce-batches-option">
+<span id="removed-coalescebatchesexec-and-the-coalesce_batches-option"></span><h3>Removed <code class="docutils literal notranslate"><span class="pre">CoalesceBatchesExec</span></code> and the <code class="docutils literal notranslate"><span class="pre">coalesce_batches</span></code> option<a class="headerlink" href="#removed-coalescebatchesexec-and-the-coalesce-batches-option" title="Link to this heading">#</a></h3>
+<p>Remove any explicit setting of <code class="docutils literal notranslate"><span class="pre">datafusion.execution.coalesce_batches</span></code>
+(<a class="reference external" href="https://github.com/apache/datafusion/pull/28058">#28058</a>). The option has had no effect since 53.0.0.</p>
+<div class="highlight-sql notranslate"><div class="highlight"><pre><span></span><span class="c1">-- Delete statements like this from your session setup.</span>
+<span class="k">SET</span><span class="w"> </span><span class="n">datafusion</span><span class="p">.</span><span class="n">execution</span><span class="p">.</span><span class="n">coalesce_batches</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">false</span><span class="p">;</span>
+</pre></div>
+</div>
+<p>In Rust, remove uses of <code class="docutils literal notranslate"><span class="pre">ExecutionOptions::coalesce_batches</span></code>,
+<code class="docutils literal notranslate"><span class="pre">SessionConfig::with_coalesce_batches</span></code>, and <code class="docutils literal notranslate"><span class="pre">SessionConfig::coalesce_batches</span></code>.
+If your plan used <code class="docutils literal notranslate"><span class="pre">CoalesceBatchesExec</span></code>, coalesce batches inside your operators
+using <a class="reference external" href="https://docs.rs/arrow/latest/arrow/compute/struct.BatchCoalescer.html"><code class="docutils literal notranslate"><span class="pre">BatchCoalescer</span></code></a> or <a class="reference external" href="https://docs.rs/datafusion/latest/datafusion/physical_plan/coalesce/struct.LimitedBatchCoalescer.html"><code class="docutils literal notranslate"><span class="pre">LimitedBatchCoalescer</span></code></a>.</p>
+</section>
 <section id="custom-memorypools-should-override-memorypool-transfer">
 <span id="custom-memorypools-should-override-memorypooltransfer"></span><h3>Custom <code class="docutils literal notranslate"><span class="pre">MemoryPool</span></code>s should override <code class="docutils literal notranslate"><span class="pre">MemoryPool::transfer</span></code><a class="headerlink" href="#custom-memorypools-should-override-memorypool-transfer" title="Link to this heading">#</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">MemoryPool</span></code> has a new provided method, <code class="docutils literal notranslate"><span class="pre">transfer</span></code>, that moves bytes between
@@ -497,6 +568,14 @@ when it wraps another pool. A pool that wraps another should forward it:</p>
 <span class="p">}</span>
 </pre></div>
 </div>
+</section>
+<section id="windowaggexec-reserves-memory">
+<h3><code class="docutils literal notranslate"><span class="pre">WindowAggExec</span></code> reserves memory<a class="headerlink" href="#windowaggexec-reserves-memory" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">WindowAggExec</span></code> now reserves the memory of the rows it buffers, their
+concatenation and the window results (<a class="reference external" href="https://github.com/apache/datafusion/pull/27868">#27868</a>). It cannot spill, so with a
+memory limit, a window query that needs more than the limit now fails with
+<code class="docutils literal notranslate"><span class="pre">ResourcesExhausted</span></code>. The results of each <code class="docutils literal notranslate"><span class="pre">PARTITION</span> <span class="pre">BY</span></code> partition, before they
+are concatenated, are not reserved yet.</p>
 </section>
 <section id="removed-temporary-aggregation-migration-flag">
 <h3>Removed temporary aggregation migration flag<a class="headerlink" href="#removed-temporary-aggregation-migration-flag" title="Link to this heading">#</a></h3>
@@ -526,6 +605,14 @@ strictly ordered ones. Equal adjacent split points describe empty partitions
 (<a class="reference external" href="https://github.com/apache/datafusion/pull/27384">#27384</a>).</p>
 <p>If your code relied on these functions returning an error for duplicate split
 points, check for duplicates yourself before calling them.</p>
+</section>
+<section id="parquet-write-buffer-capacity-must-be-nonzero">
+<h3>Parquet write buffer capacity must be nonzero<a class="headerlink" href="#parquet-write-buffer-capacity-must-be-nonzero" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">ParquetOptions::maximum_buffered_record_batches_per_stream</span></code> now has type
+<code class="docutils literal notranslate"><span class="pre">ConfigNonZeroUsize</span></code> instead of <code class="docutils literal notranslate"><span class="pre">usize</span></code>. Even for nonzero capacities, Rust
+callers must replace direct assignments of <code class="docutils literal notranslate"><span class="pre">n</span></code> with
+<code class="docutils literal notranslate"><span class="pre">ConfigNonZeroUsize::try_new(n)?</span></code> and use <code class="docutils literal notranslate"><span class="pre">.get()</span></code> to read the value as a <code class="docutils literal notranslate"><span class="pre">usize</span></code>.
+The default remains <code class="docutils literal notranslate"><span class="pre">2</span></code>.</p>
 </section>
 <section id="substrait-consumers-use-explicit-scope-context">
 <h3>Substrait consumers use explicit scope context<a class="headerlink" href="#substrait-consumers-use-explicit-scope-context" title="Link to this heading">#</a></h3>
@@ -1004,6 +1091,58 @@ on truncation. Only the last digit of an inexact average changes.</p>
 </pre></div>
 </div>
 </section>
+<section id="ffi-scalarudf-passes-scalar-arguments-as-scalars">
+<span id="ffi_scalarudf-passes-scalar-arguments-as-scalars"></span><h3><code class="docutils literal notranslate"><span class="pre">FFI_ScalarUDF</span></code> passes scalar arguments as scalars<a class="headerlink" href="#ffi-scalarudf-passes-scalar-arguments-as-scalars" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">FFI_ScalarUDF::invoke_with_args</span></code> now takes its arguments as
+<code class="docutils literal notranslate"><span class="pre">FFI_ColumnarValue</span></code> instead of <code class="docutils literal notranslate"><span class="pre">WrappedArray</span></code>. A scalar argument reaches the
+producer as <code class="docutils literal notranslate"><span class="pre">ColumnarValue::Scalar</span></code> instead of an array repeated to
+<code class="docutils literal notranslate"><span class="pre">number_rows</span></code>. Both sides of the FFI boundary must be rebuilt against 57.0.0.
+See <a class="reference external" href="https://github.com/apache/datafusion/pull/28408">#28408</a> for details.</p>
+</section>
+<section id="sessionstatebuilder-new-from-existing-keeps-the-existing-function-registries">
+<span id="sessionstatebuildernew_from_existing-keeps-the-existing-function-registries"></span><h3><code class="docutils literal notranslate"><span class="pre">SessionStateBuilder::new_from_existing</span></code> keeps the existing function registries<a class="headerlink" href="#sessionstatebuilder-new-from-existing-keeps-the-existing-function-registries" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">SessionStateBuilder::new_from_existing</span></code> now keeps every function registered under the
+same names as in the existing <code class="docutils literal notranslate"><span class="pre">SessionState</span></code>. Previously it registered the functions again
+in a random order, so a built-in function could replace one that had overridden it.</p>
+<p>The builder’s <code class="docutils literal notranslate"><span class="pre">scalar_functions()</span></code>, <code class="docutils literal notranslate"><span class="pre">higher_order_functions()</span></code>, <code class="docutils literal notranslate"><span class="pre">aggregate_functions()</span></code> and
+<code class="docutils literal notranslate"><span class="pre">window_functions()</span></code> no longer return the existing functions, only those added to the
+builder. Read the existing functions from the <code class="docutils literal notranslate"><span class="pre">SessionState</span></code> instead:</p>
+<div class="highlight-rust notranslate"><div class="highlight"><pre><span></span><span class="c1">// Before</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">builder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">SessionStateBuilder</span><span class="p">::</span><span class="n">new_from_existing</span><span class="p">(</span><span class="n">state</span><span class="p">);</span>
+<span class="kd">let</span><span class="w"> </span><span class="n">functions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">builder</span><span class="p">.</span><span class="n">scalar_functions</span><span class="p">().</span><span class="n">clone</span><span class="p">().</span><span class="n">unwrap_or_default</span><span class="p">();</span>
+
+<span class="c1">// After</span>
+<span class="kd">let</span><span class="w"> </span><span class="n">functions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">state</span><span class="p">.</span><span class="n">scalar_functions</span><span class="p">().</span><span class="n">clone</span><span class="p">();</span>
+<span class="kd">let</span><span class="w"> </span><span class="n">builder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">SessionStateBuilder</span><span class="p">::</span><span class="n">new_from_existing</span><span class="p">(</span><span class="n">state</span><span class="p">);</span>
+</pre></div>
+</div>
+</section>
+<section id="partitionedfile-extensions-implement-fileextension">
+<h3><code class="docutils literal notranslate"><span class="pre">PartitionedFile</span></code> extensions implement <code class="docutils literal notranslate"><span class="pre">FileExtension</span></code><a class="headerlink" href="#partitionedfile-extensions-implement-fileextension" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">PartitionedFile::with_extension</span></code> and <code class="docutils literal notranslate"><span class="pre">PartitionedFile::extension</span></code> accept only
+types that implement the new <code class="docutils literal notranslate"><span class="pre">FileExtension</span></code> trait. <code class="docutils literal notranslate"><span class="pre">FileExtensions</span></code> is no longer
+an alias of <code class="docutils literal notranslate"><span class="pre">datafusion_common::extensions::Extensions</span></code>. Implement the trait for
+the types that you attach, and wrap a type from another crate:</p>
+<div class="highlight-rust notranslate"><div class="highlight"><pre><span></span><span class="c1">// Before</span>
+<span class="kd">let</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">file</span><span class="p">.</span><span class="n">with_extension</span><span class="p">(</span><span class="nb">String</span><span class="p">::</span><span class="n">from</span><span class="p">(</span><span class="s">&quot;my metadata&quot;</span><span class="p">));</span>
+
+<span class="c1">// After</span>
+<span class="k">struct</span><span class="w"> </span><span class="nc">MyMetadata</span><span class="p">(</span><span class="nb">String</span><span class="p">);</span>
+<span class="k">impl</span><span class="w"> </span><span class="n">FileExtension</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">MyMetadata</span><span class="w"> </span><span class="p">{}</span>
+
+<span class="kd">let</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">file</span><span class="p">.</span><span class="n">with_extension</span><span class="p">(</span><span class="n">MyMetadata</span><span class="p">(</span><span class="s">&quot;my metadata&quot;</span><span class="p">.</span><span class="n">into</span><span class="p">()));</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">datafusion-proto</span></code> now serializes <code class="docutils literal notranslate"><span class="pre">ParquetAccessPlan</span></code> and <code class="docutils literal notranslate"><span class="pre">ParquetRowSelection</span></code>.
+Any other extension is an error unless it implements <code class="docutils literal notranslate"><span class="pre">FileExtension::try_to_proto</span></code>:</p>
+<ul class="simple">
+<li><p>To send the extension, also implement <code class="docutils literal notranslate"><span class="pre">FileExtensionFromProto</span></code>, and register the
+type on the session that decodes the plan.</p></li>
+<li><p>To leave it out, return <code class="docutils literal notranslate"><span class="pre">Ok(None)</span></code>. Do this only if the scan returns the same rows
+without the extension, for example because it is a cache.</p></li>
+</ul>
+<p>See <a class="reference external" href="https://github.com/apache/datafusion/issues/28615">#28615</a> for details.</p>
+</section>
 </section>
 <section id="past-upgrade-guides">
 <h2>Past Upgrade Guides<a class="headerlink" href="#past-upgrade-guides" title="Link to this heading">#</a></h2>
@@ -1073,10 +1212,15 @@ on truncation. Only the last digit of an inexact average changes.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#datafusion-57-0-0">DataFusion 57.0.0</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#stateful-function-serialization-moved-to-decoder-registries">Stateful function serialization moved to decoder registries</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#outputrequirementexec-stays-in-the-plan-until-the-physical-planner-s-final-check"><code class="docutils literal notranslate"><span class="pre">OutputRequirementExec</span></code> stays in the plan until the physical planner’s final check</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#removed-coalescebatchesexec-and-the-coalesce-batches-option">Removed <code class="docutils literal notranslate"><span class="pre">CoalesceBatchesExec</span></code> and the <code class="docutils literal notranslate"><span class="pre">coalesce_batches</span></code> option</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#custom-memorypools-should-override-memorypool-transfer">Custom <code class="docutils literal notranslate"><span class="pre">MemoryPool</span></code>s should override <code class="docutils literal notranslate"><span class="pre">MemoryPool::transfer</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#windowaggexec-reserves-memory"><code class="docutils literal notranslate"><span class="pre">WindowAggExec</span></code> reserves memory</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#removed-temporary-aggregation-migration-flag">Removed temporary aggregation migration flag</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#parquetsinks-created-by-parquetformat-no-longer-retain-written-file-metadata"><code class="docutils literal notranslate"><span class="pre">ParquetSink</span></code>s created by <code class="docutils literal notranslate"><span class="pre">ParquetFormat</span></code> no longer retain written file metadata</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#range-partitioning-accepts-equal-split-points">Range partitioning accepts equal split points</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#parquet-write-buffer-capacity-must-be-nonzero">Parquet write buffer capacity must be nonzero</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#substrait-consumers-use-explicit-scope-context">Substrait consumers use explicit scope context</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#null-results-of-set-monotonic-aggregate-udfs">NULL results of set-monotonic aggregate UDFs</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#datafusion-spark-moved-to-its-own-repository"><code class="docutils literal notranslate"><span class="pre">datafusion-spark</span></code> moved to its own repository</a></li>
@@ -1099,6 +1243,9 @@ on truncation. Only the last digit of an inexact average changes.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#typecoercionrewriter-no-longer-implements-treenoderewriter"><code class="docutils literal notranslate"><span class="pre">TypeCoercionRewriter</span></code> no longer implements <code class="docutils literal notranslate"><span class="pre">TreeNodeRewriter</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#array-constructors-reject-conflicting-arrow-extension-types">Array constructors reject conflicting Arrow extension types</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#decimal-avg-rounds-instead-of-truncating">Decimal <code class="docutils literal notranslate"><span class="pre">avg</span></code> rounds instead of truncating</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#ffi-scalarudf-passes-scalar-arguments-as-scalars"><code class="docutils literal notranslate"><span class="pre">FFI_ScalarUDF</span></code> passes scalar arguments as scalars</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#sessionstatebuilder-new-from-existing-keeps-the-existing-function-registries"><code class="docutils literal notranslate"><span class="pre">SessionStateBuilder::new_from_existing</span></code> keeps the existing function registries</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#partitionedfile-extensions-implement-fileextension"><code class="docutils literal notranslate"><span class="pre">PartitionedFile</span></code> extensions implement <code class="docutils literal notranslate"><span class="pre">FileExtension</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#past-upgrade-guides">Past Upgrade Guides</a></li>
